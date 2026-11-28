@@ -98,3 +98,55 @@ describe('ApiClientError', () => {
     expect(ace.body).toBeNull();
   });
 });
+
+describe('apiFetch transient retry', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('retries an idempotent GET once on 503 and returns the recovery', async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls += 1;
+        return calls === 1 ? new Response('hot', { status: 503 }) : jsonResponse(200, { id: 'ok' });
+      }),
+    );
+    await expect(apiFetch('/api/x')).resolves.toEqual({ id: 'ok' });
+    expect(calls).toBe(2);
+  });
+
+  it('retries on 502 and 504 but not on 500 or 4xx', async () => {
+    for (const [status, expectedCalls] of [
+      [502, 2],
+      [504, 2],
+      [500, 1],
+      [409, 1],
+    ] as const) {
+      let calls = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          calls += 1;
+          return new Response('x', { status });
+        }),
+      );
+      await expect(apiFetch('/api/x')).rejects.toThrow();
+      expect(calls).toBe(expectedCalls);
+    }
+  });
+
+  it('never retries writes', async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls += 1;
+        return new Response('hot', { status: 503 });
+      }),
+    );
+    await expect(apiFetch('/api/x', { method: 'POST', json: { a: 1 } })).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
+});
