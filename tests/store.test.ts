@@ -73,6 +73,21 @@ describe('createStore', () => {
     await expect(failing.ensureHydrated()).rejects.toThrow();
   });
 
+  it('loadCollection retries a transient 5xx once, then installs the recovery', async () => {
+    let attempts = 0;
+    stubFetch({
+      'GET /api/items': () => {
+        attempts += 1;
+        return attempts === 1 ? new Response('hot', { status: 503 }) : [{ id: 'late' }];
+      },
+      'GET /api/flag': () => ({ on: false }),
+    });
+    const store = makeStore();
+    await store.ensureHydrated();
+    expect(store.getDb().items).toEqual([{ id: 'late' }]);
+    expect(attempts).toBe(2); // one failure, one retry
+  });
+
   it('dedupes concurrent hydration into one fetch round', async () => {
     const { calls } = stubFetch({
       'GET /api/items': () => [],
@@ -94,7 +109,7 @@ describe('createStore', () => {
     failing = false;
     await store.ensureHydrated();
     expect(store.getDb().items).toEqual([{ id: 'late' }]);
-    expect(calls.filter((c) => c === 'GET /api/items')).toHaveLength(2);
+    expect(calls.filter((c) => c === 'GET /api/items')).toHaveLength(3); // attempt + transient retry, then the re-run
   });
 
   it('refresh re-fetches only the given collections', async () => {
@@ -374,6 +389,33 @@ describe('bootstrap hydration (default mode)', () => {
     expect(served).toEqual([['/api/items']]); // one path requested once
     expect(store.getDb().items).toEqual([{ id: 'shared' }]);
     expect(store.getDb().more).toEqual([{ id: 'shared' }]); // both keys fed from the bundle
+  });
+
+  it('splits a failed batch in half and retries the halves — no per-collection fan-out', async () => {
+    const { calls } = stubNet((paths) => {
+      if (paths.length > 1) return new Response('overheated', { status: 503 });
+      return Object.fromEntries(paths.map((p) => [p, p === '/api/items' ? ok([{ id: 'a' }]) : ok({ on: true })]));
+    });
+    const store = createStore<Db>({ endpoints: { items: '/api/items', flag: '/api/flag' }, empty: (): Db => ({ items: [], flag: { on: false } }) });
+    await store.ensureHydrated();
+    expect(store.getDb().items).toEqual([{ id: 'a' }]);
+    expect(store.getDb().flag).toEqual({ on: true });
+    expect(calls.filter((c) => c === 'GET /api/bootstrap')).toHaveLength(3); // full batch, then two halves
+    expect(calls.filter((c) => c !== 'GET /api/bootstrap')).toHaveLength(0); // never fanned out
+  });
+
+  it('falls back to per-collection loading when every batch size fails', async () => {
+    const { calls } = stubNet(() => new Response('down', { status: 503 }), {
+      'GET /api/items': () => [{ id: 'a' }],
+      'GET /api/flag': () => ({ on: true }),
+    });
+    const store = createStore<Db>({ endpoints: { items: '/api/items', flag: '/api/flag' }, empty: (): Db => ({ items: [], flag: { on: false } }) });
+    await store.ensureHydrated();
+    expect(store.getDb().items).toEqual([{ id: 'a' }]);
+    expect(store.getDb().flag).toEqual({ on: true });
+    expect(calls.filter((c) => c === 'GET /api/bootstrap')).toHaveLength(3); // 2-batch, then two 1-batches
+    expect(calls.filter((c) => c === 'GET /api/items')).toHaveLength(1); // rescued directly
+    expect(calls.filter((c) => c === 'GET /api/flag')).toHaveLength(1);
   });
 
   it('propagates a rescuing collection failure — a failed hydration retries whole', async () => {

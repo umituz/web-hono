@@ -33,6 +33,9 @@ export const REFETCH_ALL = '__refetch_all__';
 
 const BOOTSTRAP_ENDPOINT = '/api/bootstrap';
 const BOOTSTRAP_CHUNK = 12;
+const SPLIT_DEPTH = 3;
+const RETRY_ATTEMPTS = 1;
+const RETRY_DELAY_MS = 250;
 
 interface BootstrapEntry {
   status: number;
@@ -74,13 +77,23 @@ export function createStore<Database extends object>(config: StoreConfig<Databas
     // React consumers (singletons get a fresh reference either way).
     // Auth-gated endpoints (401/403) leave the collection at its empty state
     // instead of failing the whole hydration — anonymous visitors keep the
-    // app usable; every other failure still rejects.
+    // app usable; every other failure still rejects. A 5xx gets one retry
+    // after a short pause — transient edge overruns (CPU limits, cold
+    // dependencies) usually clear on the second attempt.
     let rows: unknown;
-    try {
-      rows = await apiFetch<unknown>(endpoints[key]);
-    } catch (err) {
-      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) return;
-      throw err;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rows = await apiFetch<unknown>(endpoints[key]);
+        break;
+      } catch (err) {
+        const transient = err instanceof ApiClientError && err.status >= 500 && err.status < 600;
+        if (transient && attempt < RETRY_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+          continue;
+        }
+        if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) return;
+        throw err;
+      }
     }
     (cache as Record<string, unknown>)[key] = immutable && Array.isArray(rows) ? [...rows] : rows;
   }
@@ -91,8 +104,11 @@ export function createStore<Database extends object>(config: StoreConfig<Databas
 
   /** Load collections through /api/bootstrap in sequential batches. Emits
    *  per collection as its batch lands (subscribers render progressively);
-   *  keys the bundle could not serve fall through to loadCollection. Throws
-   *  BootstrapUnavailable when the API predates the route. */
+   *  keys the bundle could not serve fall through to loadCollection. A
+   *  failed batch (5xx, network) is retried as two halves before giving up
+   *  — oversized bundles trip per-request CPU budgets at the edge, and the
+   *  smaller replay usually fits. Throws BootstrapUnavailable when the API
+   *  predates the route. */
   async function hydrateChunked(loaded: Set<string>, chunk: number): Promise<void> {
     const urls = [...new Set(keys.map((key) => endpoints[key]))];
     const keysByUrl = new Map<string, (keyof Database & string)[]>();
@@ -103,15 +119,31 @@ export function createStore<Database extends object>(config: StoreConfig<Databas
       else keysByUrl.set(url, [key]);
     }
 
-    for (let i = 0; i < urls.length; i += chunk) {
-      const group = urls.slice(i, i + chunk);
+    async function fanOut(group: readonly string[]): Promise<void> {
+      const groupKeys = group.flatMap((url) => keysByUrl.get(url) ?? []);
+      if (groupKeys.length === 0) return;
+      await Promise.all(groupKeys.map(loadCollection));
+      for (const key of groupKeys) {
+        loaded.add(key);
+        emit(key);
+      }
+    }
+
+    async function hydrateBatch(group: string[], depth: number): Promise<void> {
       const query = `?paths=${group.map(encodeURIComponent).join(',')}`;
       let results: Record<string, BootstrapEntry> | undefined;
       try {
         results = ((await apiFetch<{ results?: Record<string, BootstrapEntry> }>(BOOTSTRAP_ENDPOINT + query)) ?? {}).results;
       } catch (err) {
         if (err instanceof ApiClientError && err.status === 404) throw new BootstrapUnavailable();
-        continue; // batch-level failure — its keys hydrate per-collection below
+        if (group.length > 1 && depth < SPLIT_DEPTH) {
+          const mid = Math.ceil(group.length / 2);
+          await hydrateBatch(group.slice(0, mid), depth + 1);
+          await hydrateBatch(group.slice(mid), depth + 1);
+          return;
+        }
+        await fanOut(group);
+        return;
       }
       const pending: (keyof Database & string)[] = [];
       for (const url of group) {
@@ -133,6 +165,10 @@ export function createStore<Database extends object>(config: StoreConfig<Databas
           emit(key);
         }
       }
+    }
+
+    for (let i = 0; i < urls.length; i += chunk) {
+      await hydrateBatch(urls.slice(i, i + chunk), 0);
     }
   }
 

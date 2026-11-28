@@ -31,7 +31,7 @@ export interface ApiConfig<E extends ApiEnv = ApiEnv> {
   onError?: ApiErrorSink<E>;
 }
 
-const BOOTSTRAP_MAX_PATHS = 40;
+const BOOTSTRAP_MAX_PATHS = 16;
 
 export function createApi<E extends ApiEnv = ApiEnv>(config: ApiConfig<E>): Hono<{ Bindings: E }> {
   const api = new Hono<{ Bindings: E }>();
