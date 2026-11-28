@@ -25,11 +25,22 @@ function localDateStamp(): string {
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
+function stampColumn(columns: Record<string, { columnType: string }>, key: string, field: string): Record<string, unknown> {
+  const column = columns[key];
+  if (!column) return {};
+  if (column.columnType.includes('Timestamp')) return { [field]: new Date() };
+  if (column.columnType.includes('BigInt')) return { [field]: Date.now() };
+  return { [field]: localDateStamp() };
+}
+
 export function stampUpdate(table: PgTable): Record<string, unknown> {
   const columns = getTableColumns(table) as unknown as Record<string, { columnType: string }>;
-  const updatedAt = columns.updatedAt;
-  if (!updatedAt) return {};
-  return updatedAt.columnType.includes('Timestamp') ? { updatedAt: new Date() } : { updatedAt: localDateStamp() };
+  return stampColumn(columns, 'updatedAt', 'updatedAt');
+}
+
+export function stampSoftDelete(table: PgTable): Record<string, unknown> {
+  const columns = getTableColumns(table) as unknown as Record<string, { columnType: string }>;
+  return stampColumn(columns, 'deletedAt', 'deletedAt');
 }
 
 export function pickPatch(table: PgTable, body: unknown): Record<string, unknown> | null {

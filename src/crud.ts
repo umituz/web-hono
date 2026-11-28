@@ -6,7 +6,7 @@ import type { Context } from 'hono';
 import type { SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
-import { normalizeRow, patchTypeErrors, pickPatch, stampUpdate, uid } from './lib';
+import { normalizeRow, patchTypeErrors, pickPatch, stampSoftDelete, stampUpdate, uid } from './lib';
 import { maskRow, maskRows, patchViolations } from './permissions';
 import type { FieldMatrix } from './permissions';
 import type { ApiEnv } from './env';
@@ -345,7 +345,7 @@ export function crudRoutes(spec: CrudSpec): Hono<{ Bindings: ApiEnv }> {
       }
       const [row] = await db
         .update(table)
-        .set({ deletedAt: new Date(), ...stampUpdate(table) } as never)
+        .set({ ...stampSoftDelete(table), ...stampUpdate(table) } as never)
         .where(conds.length === 1 ? conds[0] : and(...conds))
         .returning({ id: table.id });
       return row ? c.json({ ok: true }) : c.json({ error: `${label} not found` }, 404);

@@ -13,7 +13,7 @@ export {
 export type { FieldRule, FieldRuleSet, FieldMatrix, PatchViolation } from './permissions';
 export { docStore, canTransition, epoch, WorkflowError, UnknownCollectionError } from './docstore';
 export type { Doc, DocInput, DocTable, DocCollectionSpec, DocStoreSpec, DocValidateFn, DocAfterWriteFn, DocScopeSpec, DocWriteHookArgs, DocPatchHookArgs } from './docstore';
-export { uid, pickPatch, patchTypeErrors, normalizeRow, stampUpdate, trio, mapLimit, withRetry } from './lib';
+export { uid, pickPatch, patchTypeErrors, normalizeRow, stampUpdate, stampSoftDelete, trio, mapLimit, withRetry } from './lib';
 export { isoNow, isoAt, todayISO, addDaysISO } from './dates';
 export type { IsoPrecision } from './dates';
 export { CSV_CONTENT_TYPE, parseCsv, stringifyCsv } from './csv';

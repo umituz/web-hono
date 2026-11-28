@@ -3,10 +3,10 @@ import { Hono } from 'hono';
 import { pgTable, text } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { crudRoutes, listRoutes } from '../src/crud';
-import { stampUpdate } from '../src/lib';
+import { stampUpdate, stampSoftDelete } from '../src/lib';
 import { apiNotFound, spaFallback } from '../src/handlers';
 import type { ApiEnv } from '../src/env';
-import { journals, widgets } from './helpers';
+import { journals, ledgers, widgets } from './helpers';
 
 const bare = pgTable('wh_bare', { id: text('id').primaryKey() });
 
@@ -97,8 +97,33 @@ describe('stampUpdate', () => {
     expect(typeof stamp.updatedAt).toBe('string');
   });
 
+  it('stamps epoch millis for bigint updatedAt columns', () => {
+    const before = Date.now();
+    const stamp = stampUpdate(ledgers);
+    expect(typeof stamp.updatedAt).toBe('number');
+    expect(stamp.updatedAt).toBeGreaterThanOrEqual(before);
+  });
+
   it('stamps nothing when the table has no updatedAt column', () => {
     expect(stampUpdate(bare)).toEqual({});
+  });
+});
+
+describe('stampSoftDelete', () => {
+  it('stamps a Date for timestamp deletedAt columns', () => {
+    const stamp = stampSoftDelete(widgets);
+    expect(stamp.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('stamps epoch millis for bigint deletedAt columns', () => {
+    const before = Date.now();
+    const stamp = stampSoftDelete(ledgers);
+    expect(typeof stamp.deletedAt).toBe('number');
+    expect(stamp.deletedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it('stamps nothing when the table has no deletedAt column', () => {
+    expect(stampSoftDelete(bare)).toEqual({});
   });
 });
 

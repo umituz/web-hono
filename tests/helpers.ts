@@ -19,6 +19,14 @@ export const journals = pgTable('wh_journals', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });
 
+export const ledgers = pgTable('wh_ledgers', {
+  id: text('id').primaryKey(),
+  note: text('note'),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  deletedAt: bigint('deleted_at', { mode: 'number' }),
+});
+
 export const orgUsers = pgTable('wh_org_users', {
   id: text('id').primaryKey(),
   organizationId: text('organization_id'),

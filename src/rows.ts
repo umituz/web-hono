@@ -2,7 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { ApiError } from './errors';
-import { stampUpdate } from './lib';
+import { stampSoftDelete, stampUpdate } from './lib';
 import type { CrudDb, CrudTable } from './crud';
 
 export type IdTable = PgTable & { id: PgColumn };
@@ -231,7 +231,7 @@ export async function softDelete<T extends IdTable & { deletedAt: PgColumn }>(
   label: string,
   extraValues?: Record<string, unknown>,
 ): Promise<RowOf<T>> {
-  const values = { deletedAt: new Date(), ...stampUpdate(table), ...(extraValues ?? {}) };
+  const values = { ...stampSoftDelete(table), ...stampUpdate(table), ...(extraValues ?? {}) };
   const rows = (await db
     .update(table as unknown as CrudTable)
     .set(values as never)
@@ -256,7 +256,7 @@ export async function softDeleteOrgRow<T extends IdTable & { deletedAt: PgColumn
   if (!orgCol) {
     throw new Error(`Table does not have column "${colName}"`);
   }
-  const values = { deletedAt: new Date(), ...stampUpdate(table), ...(extraValues ?? {}) };
+  const values = { ...stampSoftDelete(table), ...stampUpdate(table), ...(extraValues ?? {}) };
   const rows = (await db
     .update(table as unknown as CrudTable)
     .set(values as never)
