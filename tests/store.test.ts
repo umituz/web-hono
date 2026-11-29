@@ -393,7 +393,7 @@ describe('bootstrap hydration (default mode)', () => {
 
   it('splits a failed batch in half and retries the halves — no per-collection fan-out', async () => {
     const { calls } = stubNet((paths) => {
-      if (paths.length > 1) return new Response('overheated', { status: 503 });
+      if (paths.length > 1) return new Response('overheated', { status: 500 });
       return Object.fromEntries(paths.map((p) => [p, p === '/api/items' ? ok([{ id: 'a' }]) : ok({ on: true })]));
     });
     const store = createStore<Db>({ endpoints: { items: '/api/items', flag: '/api/flag' }, empty: (): Db => ({ items: [], flag: { on: false } }) });
@@ -405,7 +405,7 @@ describe('bootstrap hydration (default mode)', () => {
   });
 
   it('falls back to per-collection loading when every batch size fails', async () => {
-    const { calls } = stubNet(() => new Response('down', { status: 503 }), {
+    const { calls } = stubNet(() => new Response('down', { status: 500 }), {
       'GET /api/items': () => [{ id: 'a' }],
       'GET /api/flag': () => ({ on: true }),
     });
